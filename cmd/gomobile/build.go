@@ -13,8 +13,10 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 
+	"golang.org/x/mobile/internal/binres"
 	"golang.org/x/mobile/internal/sdkpath"
 	"golang.org/x/tools/go/packages"
 )
@@ -58,8 +60,9 @@ The default version is 13.0.
 Flag -macosversion sets the minimal version of the macOS SDK to compile against.
 By default, no minimum macOS version is set.
 
-Flag -androidapi sets the Android API version to compile against.
-The default and minimum is 16.
+Flag -androidapi sets the Android API version to compile against. It is
+also the minSdkVersion in the manifest of the APK. The default is the
+lowest version that the Android NDK in use supports. The minimum is 16.
 
 The -bundleid flag is required for -target ios and sets the bundle ID to use
 with the app.
@@ -83,18 +86,18 @@ func runBuild(cmd *command) (err error) {
 // runBuildImpl builds a package for mobiles based on the given commands.
 // runBuildImpl returns a built package information and an error if exists.
 func runBuildImpl(cmd *command) (*packages.Package, error) {
-	cleanup, err := buildEnvInit()
+	targets, err := parseBuildTarget(buildTarget)
+	if err != nil {
+		return nil, fmt.Errorf(`invalid -target=%q: %v`, buildTarget, err)
+	}
+
+	cleanup, err := buildEnvInit(targets)
 	if err != nil {
 		return nil, err
 	}
 	defer cleanup()
 
 	args := cmd.flag.Args()
-
-	targets, err := parseBuildTarget(buildTarget)
-	if err != nil {
-		return nil, fmt.Errorf(`invalid -target=%q: %v`, buildTarget, err)
-	}
 
 	var buildPath string
 	switch len(args) {
@@ -129,6 +132,11 @@ func runBuildImpl(cmd *command) (*packages.Package, error) {
 	var nmpkgs map[string]bool
 	switch {
 	case isAndroidPlatform(targets[0].platform):
+		// Without an NDK there is no Android build environment,
+		// and go build would build the package for the host.
+		if androidNDKErr != nil {
+			return nil, androidNDKErr
+		}
 		if pkg.Name != "main" {
 			for _, t := range targets {
 				if err := goBuild(pkg.PkgPath, androidEnv[t.arch]); err != nil {
@@ -137,6 +145,8 @@ func runBuildImpl(cmd *command) (*packages.Package, error) {
 			}
 			return pkg, nil
 		}
+		// The APK declares the API level it is compiled for.
+		binres.ManifestMinSDK = buildAndroidAPI
 		nmpkgs, err = goAndroidBuild(pkg, targets)
 		if err != nil {
 			return nil, err
@@ -248,6 +258,21 @@ var (
 	buildTags         stringsFlag // -tags
 )
 
+// buildAndroidAPISet reports whether -androidapi was set. If it was not,
+// envInit takes buildAndroidAPI from the NDK it selects.
+var buildAndroidAPISet bool
+
+// setBuildAndroidAPI is the flag.Func of -androidapi. It parses the value
+// as an int flag does, and also records that the flag was set.
+func setBuildAndroidAPI(s string) error {
+	api, err := strconv.ParseInt(s, 0, strconv.IntSize)
+	if err != nil {
+		return err
+	}
+	buildAndroidAPI, buildAndroidAPISet = int(api), true
+	return nil
+}
+
 func addBuildFlags(cmd *command) {
 	cmd.flag.StringVar(&buildO, "o", "", "")
 	cmd.flag.StringVar(&buildGcflags, "gcflags", "", "")
@@ -257,7 +282,7 @@ func addBuildFlags(cmd *command) {
 	cmd.flag.StringVar(&buildBundleID, "bundleid", "", "")
 	cmd.flag.StringVar(&buildIOSVersion, "iosversion", "13.0", "")
 	cmd.flag.StringVar(&buildMacOSVersion, "macosversion", "", "")
-	cmd.flag.IntVar(&buildAndroidAPI, "androidapi", minAndroidAPI, "")
+	cmd.flag.Func("androidapi", "", setBuildAndroidAPI)
 
 	cmd.flag.BoolVar(&buildA, "a", false, "")
 	cmd.flag.BoolVar(&buildTrimpath, "trimpath", false, "")

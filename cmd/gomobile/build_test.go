@@ -109,6 +109,44 @@ func TestAndroidBuild(t *testing.T) {
 	}
 }
 
+// TestAndroidBuildNeedsNDK checks that gomobile build fails if no NDK can
+// be used for the build. It used to build a non-main package for the host.
+func TestAndroidBuildNeedsNDK(t *testing.T) {
+	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		t.Skipf("not available on %s", runtime.GOOS)
+	}
+	// An NDK that supports API levels 21 to 35 and has no x86.
+	home := t.TempDir()
+	writeMockNDK(t, filepath.Join(home, "ndk", "27.0.0"), "27.0.0", `{"min":21,"max":35}`, `{"arm64-v8a": {}, "armeabi-v7a": {}, "x86_64": {}}`)
+	t.Setenv("ANDROID_HOME", home)
+	t.Setenv("ANDROID_NDK_HOME", "")
+	restoreAndroidEnv(t)
+	buildN = false
+	defer func(o, target string) { buildO, buildTarget = o, target }(buildO, buildTarget)
+	buildO = ""
+
+	testCases := []struct {
+		name   string
+		set    bool // whether -androidapi was set
+		flag   int  // value of -androidapi
+		target string
+	}{
+		{"API level that the NDK lacks", true, 0, "android/arm"},
+		{"target that the NDK lacks", false, 0, "android/386"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			setAndroidAPIFlag(t, tc.flag, tc.set)
+			buildTarget = tc.target
+			// A non-main package.
+			cmdBuild.flag.Parse([]string{"golang.org/x/mobile/internal/sdkpath"})
+			if _, err := runBuildImpl(cmdBuild); err == nil {
+				t.Errorf("gomobile build -target=%s succeeded, want an error", tc.target)
+			}
+		})
+	}
+}
+
 var androidBuildTmpl = template.Must(template.New("output").Parse(`GOMOBILE={{.GOPATH}}/pkg/gomobile
 WORK=$WORK
 mkdir -p $WORK/lib/armeabi-v7a

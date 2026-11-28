@@ -22,10 +22,12 @@ import (
 
 // General mobile build environment. Initialized by envInit.
 var (
-	gomobilepath string              // $GOPATH/pkg/gomobile
-	androidEnv   map[string][]string // android arch -> []string
-	appleEnv     map[string][]string
-	appleNM      string
+	gomobilepath   string              // $GOPATH/pkg/gomobile
+	androidNDKRoot string              // the NDK selected for the Android targets
+	androidNDKErr  error               // why no NDK was selected, if androidNDKRoot is empty
+	androidEnv     map[string][]string // android arch -> []string
+	appleEnv       map[string][]string
+	appleNM        string
 )
 
 func isAndroidPlatform(platform string) bool {
@@ -113,7 +115,7 @@ func contains(haystack []string, needle string) bool {
 	return false
 }
 
-func buildEnvInit() (cleanup func(), err error) {
+func buildEnvInit(targets []targetInfo) (cleanup func(), err error) {
 	// Find gomobilepath.
 	gopath := goEnv("GOPATH")
 	for _, p := range filepath.SplitList(gopath) {
@@ -158,23 +160,33 @@ func buildEnvInit() (cleanup func(), err error) {
 		fmt.Fprintln(xout, "WORK="+tmpdir)
 	}
 
-	if err := envInit(); err != nil {
+	if err := envInit(targets); err != nil {
 		return nil, err
 	}
 
 	return cleanupFn, nil
 }
 
-func envInit() (err error) {
+// envInit sets up the build environment for targets.
+func envInit(targets []targetInfo) (err error) {
 	// Setup the cross-compiler environments.
-	if ndkRoot, err := ndkRoot(); err == nil {
+	//
+	// Select one NDK that supports all the Android targets, and only then
+	// settle the API level, which comes from that NDK if -androidapi was
+	// not set. The compilers and the other NDK tools all come from this
+	// one selection.
+	androidNDKRoot, androidNDKErr = ndkRoot(targets...)
+	if androidNDKErr == nil {
 		androidEnv = make(map[string][]string)
+		if err := setDefaultAndroidAPI(androidNDKRoot); err != nil {
+			return err
+		}
 		if buildAndroidAPI < minAndroidAPI {
 			return fmt.Errorf("gomobile requires Android API level >= %d", minAndroidAPI)
 		}
 		for arch, toolchain := range ndk {
-			clang := toolchain.Path(ndkRoot, "clang")
-			clangpp := toolchain.Path(ndkRoot, "clang++")
+			clang := toolchain.Path(androidNDKRoot, "clang")
+			clangpp := toolchain.Path(androidNDKRoot, "clang++")
 			if !buildN {
 				for _, tool := range []string{clang, clangpp} {
 					_, err = os.Stat(tool)
@@ -299,32 +311,73 @@ func abi(goarch string) string {
 	}
 }
 
-// checkNDKRoot returns nil if the NDK in `ndkRoot` supports the current configured
-// API version and all the specified Android targets.
-func checkNDKRoot(ndkRoot string, targets []targetInfo) error {
+// ndkAPIRange returns the lowest and highest Android API levels
+// that the NDK in ndkRoot supports.
+func ndkAPIRange(ndkRoot string) (minAPI, maxAPI int, err error) {
 	platformsJson, err := os.Open(filepath.Join(ndkRoot, "meta", "platforms.json"))
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
 	defer platformsJson.Close()
-	decoder := json.NewDecoder(platformsJson)
 	supportedVersions := struct {
 		Min int
 		Max int
 	}{}
-	if err := decoder.Decode(&supportedVersions); err != nil {
+	if err := json.NewDecoder(platformsJson).Decode(&supportedVersions); err != nil {
+		return 0, 0, err
+	}
+	return supportedVersions.Min, supportedVersions.Max, nil
+}
+
+// androidAPIFor returns the Android API level to build for with an NDK
+// whose lowest supported level is ndkMin. That is the level given by
+// -androidapi, or, if the flag was not set, the lowest level that both
+// the NDK and gomobile support.
+//
+// Taking the default from the NDK keeps it valid as NDK releases drop
+// old API levels. See go.dev/issue/83044.
+func androidAPIFor(ndkMin int) int {
+	if buildAndroidAPISet {
+		return buildAndroidAPI
+	}
+	return max(ndkMin, minAndroidAPI)
+}
+
+// setDefaultAndroidAPI sets buildAndroidAPI for the NDK in ndkRoot
+// if -androidapi was not set.
+func setDefaultAndroidAPI(ndkRoot string) error {
+	if buildAndroidAPISet {
+		return nil
+	}
+	if buildN {
+		// A dry run does not look at the NDK.
+		buildAndroidAPI = minAndroidAPI
+		return nil
+	}
+	minAPI, _, err := ndkAPIRange(ndkRoot)
+	if err != nil {
 		return err
 	}
-	if supportedVersions.Min > buildAndroidAPI ||
-		supportedVersions.Max < buildAndroidAPI {
-		return fmt.Errorf("unsupported API version %d (not in %d..%d)", buildAndroidAPI, supportedVersions.Min, supportedVersions.Max)
+	buildAndroidAPI = androidAPIFor(minAPI)
+	return nil
+}
+
+// checkNDKRoot returns nil if the NDK in `ndkRoot` supports the current configured
+// API version and all the specified Android targets.
+func checkNDKRoot(ndkRoot string, targets []targetInfo) error {
+	minAPI, maxAPI, err := ndkAPIRange(ndkRoot)
+	if err != nil {
+		return err
+	}
+	if api := androidAPIFor(minAPI); api < minAPI || api > maxAPI {
+		return fmt.Errorf("unsupported API version %d (not in %d..%d)", api, minAPI, maxAPI)
 	}
 	abisJson, err := os.Open(filepath.Join(ndkRoot, "meta", "abis.json"))
 	if err != nil {
 		return err
 	}
 	defer abisJson.Close()
-	decoder = json.NewDecoder(abisJson)
+	decoder := json.NewDecoder(abisJson)
 	abis := make(map[string]struct{})
 	if err := decoder.Decode(&abis); err != nil {
 		return err

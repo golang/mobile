@@ -273,6 +273,71 @@ func TestRawValueByName(t *testing.T) {
 	}
 }
 
+// TestUnmarshalXMLMinSDK checks that the uses-sdk element that
+// UnmarshalXML adds to a manifest declares ManifestMinSDK.
+func TestUnmarshalXMLMinSDK(t *testing.T) {
+	skipSynthesize = false
+	defer func(v int) { skipSynthesize, ManifestMinSDK = true, v }(ManifestMinSDK)
+
+	// The manifest that gomobile build generates for an app without one.
+	const manifest = `<?xml version="1.0" encoding="utf-8"?>
+<manifest
+	xmlns:android="http://schemas.android.com/apk/res/android"
+	package="org.golang.todo.basic"
+	android:versionCode="1"
+	android:versionName="1.0">
+
+	<application android:label="Basic" android:debuggable="true">
+	<activity android:name="org.golang.app.GoNativeActivity"
+		android:label="Basic"
+		android:configChanges="orientation|keyboardHidden">
+		<meta-data android:name="android.app.lib_name" android:value="basic" />
+		<intent-filter>
+			<action android:name="android.intent.action.MAIN" />
+			<category android:name="android.intent.category.LAUNCHER" />
+		</intent-filter>
+	</activity>
+	</application>
+</manifest>`
+
+	for _, minSDK := range []int{MinSDK, 21, 35} {
+		t.Run(fmt.Sprint(minSDK), func(t *testing.T) {
+			ManifestMinSDK = minSDK
+			bx, err := UnmarshalXML(strings.NewReader(manifest), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Check the binary form, which is what an APK contains.
+			bin, err := bx.MarshalBinary()
+			if err != nil {
+				t.Fatal(err)
+			}
+			bxml := new(XML)
+			if err := bxml.UnmarshalBinary(bin); err != nil {
+				t.Fatal(err)
+			}
+
+			var got []Data
+			for el := range bxml.iterElements() {
+				if el.Name.Resolve(bxml.Pool) != "uses-sdk" {
+					continue
+				}
+				for _, attr := range el.attrs {
+					if attr.Name.Resolve(bxml.Pool) == "minSdkVersion" {
+						got = append(got, attr.TypedValue)
+					}
+				}
+			}
+			if len(got) != 1 {
+				t.Fatalf("manifest has %d minSdkVersion attributes, want 1", len(got))
+			}
+			if got[0].Type != DataIntDec || got[0].Value != uint32(minSDK) {
+				t.Errorf("minSdkVersion is %v of type %v, want %d of type %v", got[0].Value, got[0].Type, minSDK, DataIntDec)
+			}
+		})
+	}
+}
+
 type byAttrName []*Attribute
 
 func (a byAttrName) Len() int           { return len(a) }

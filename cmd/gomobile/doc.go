@@ -114,8 +114,9 @@ The default version is 13.0.
 Flag -macosversion sets the minimal version of the macOS SDK to compile against.
 By default, no minimum macOS version is set.
 
-Flag -androidapi sets the Android API version to compile against.
-The default and minimum is 16.
+Flag -androidapi sets the Android API version to compile against. It is
+also the minSdkVersion in the manifest of the APK. The default is the
+lowest version that the Android NDK in use supports. The minimum is 16.
 
 The -bundleid flag is required for -target ios and sets the bundle ID to use
 with the app.

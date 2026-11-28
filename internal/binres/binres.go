@@ -203,6 +203,11 @@ const (
 // skipSynthesize is set true for tests to avoid synthesis of additional nodes and attributes.
 var skipSynthesize bool
 
+// ManifestMinSDK is the android:minSdkVersion of the uses-sdk element that
+// UnmarshalXML adds to a manifest. cmd/gomobile sets it to the API level
+// it compiles the app for.
+var ManifestMinSDK = MinSDK
+
 // UnmarshalXML decodes an AndroidManifest.xml document returning type XML
 // containing decoded resources.
 func UnmarshalXML(r io.Reader, withIcon bool) (*XML, error) {
@@ -274,7 +279,7 @@ func UnmarshalXML(r io.Reader, withIcon bool) (*XML, error) {
 									Space: androidSchema,
 									Local: "minSdkVersion",
 								},
-								Value: fmt.Sprintf("%v", MinSDK),
+								Value: strconv.Itoa(ManifestMinSDK),
 							},
 						},
 					}

@@ -93,7 +93,7 @@ func runInit(cmd *command) error {
 			}
 		}
 	}
-	if err := envInit(); err != nil {
+	if err := envInit(nil); err != nil {
 		return err
 	}
 
@@ -114,9 +114,8 @@ func installOpenAL(gomobilepath string) error {
 	if initOpenAL == "" {
 		return nil
 	}
-	ndkRoot, err := ndkRoot()
-	if err != nil {
-		return err
+	if androidNDKErr != nil {
+		return androidNDKErr
 	}
 
 	var cmake string
@@ -173,7 +172,7 @@ func installOpenAL(gomobilepath string) error {
 		if abi == "arm" {
 			abi = "armeabi"
 		}
-		make := filepath.Join(ndkRoot, "prebuilt", archNDK(), "bin", "make")
+		make := filepath.Join(androidNDKRoot, "prebuilt", archNDK(), "bin", "make")
 		// Split android-XX to get the api version.
 		buildDir := alTmpDir + "/build/" + abi
 		if err := mkdir(buildDir); err != nil {
@@ -184,7 +183,7 @@ func installOpenAL(gomobilepath string) error {
 			"-DCMAKE_TOOLCHAIN_FILE="+initOpenAL+"/XCompile-Android.txt",
 			"-DHOST="+t.ClangPrefix())
 		cmd.Dir = buildDir
-		tcPath := filepath.Join(ndkRoot, "toolchains", "llvm", "prebuilt", archNDK(), "bin")
+		tcPath := filepath.Join(androidNDKRoot, "toolchains", "llvm", "prebuilt", archNDK(), "bin")
 		if !buildN {
 			orgPath := os.Getenv("PATH")
 			cmd.Env = []string{"PATH=" + tcPath + string(os.PathListSeparator) + orgPath}

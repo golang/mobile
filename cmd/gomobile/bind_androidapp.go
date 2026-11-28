@@ -245,7 +245,11 @@ func buildAAR(srcDir, androidDir string, pkgs []*packages.Package, targets []tar
 
 const (
 	javacTargetVer = "1.8"
-	minAndroidAPI  = 16
+
+	// minAndroidAPI is the lowest Android API level gomobile builds for.
+	// There is no fixed default: when -androidapi is not set, the level
+	// comes from the NDK in use. See setDefaultAndroidAPI.
+	minAndroidAPI = 16
 )
 
 func buildJar(w io.Writer, srcDir string) error {

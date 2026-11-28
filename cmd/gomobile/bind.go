@@ -71,18 +71,18 @@ see 'go help build'.
 }
 
 func runBind(cmd *command) error {
-	cleanup, err := buildEnvInit()
+	targets, err := parseBuildTarget(buildTarget)
+	if err != nil {
+		return fmt.Errorf(`invalid -target=%q: %v`, buildTarget, err)
+	}
+
+	cleanup, err := buildEnvInit(targets)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
 
 	args := cmd.flag.Args()
-
-	targets, err := parseBuildTarget(buildTarget)
-	if err != nil {
-		return fmt.Errorf(`invalid -target=%q: %v`, buildTarget, err)
-	}
 
 	if !mobileModuleAvailable() {
 		fmt.Fprintln(os.Stderr, `gomobile bind requires golang.org/x/mobile in the current module, but it is not in the module dependency graph.
@@ -101,8 +101,8 @@ for details and https://go.dev/issue/77183 for background.`)
 		if bindPrefix != "" {
 			return fmt.Errorf("-prefix is supported only for Apple targets")
 		}
-		if _, err := ndkRoot(targets[0]); err != nil {
-			return err
+		if androidNDKErr != nil {
+			return androidNDKErr
 		}
 	} else {
 		if bindJavaPkg != "" {
